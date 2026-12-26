@@ -1,0 +1,68 @@
+name: AutoParts Hybrid RAG CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # 阶段 1 (CI 持续集成)：每次 git push 自动检验语法、切块内核、余弦公式与防幻觉护栏
+  unit-and-guardrail-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取最新代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12 环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 静态语法编译检查
+        run: python -m py_compile step1_rag_kernel.py db_init_and_ingest.py agent_engine.py app.py eval_tests.py
+
+      - name: 运行 RAG 内核与防幻觉红线单元测试
+        run: python eval_tests.py
+
+  # 阶段 2 (CD 持续部署)：测试通过后自动通过 SSH 更新 Google Cloud Docker 容器并做在线冒烟验收
+  deploy-to-google-cloud:
+    needs: unit-and-guardrail-check
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GCP_HOST: ${{ secrets.GCP_HOST }}
+      GCP_USER: ${{ secrets.GCP_USER }}
+      GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
+    steps:
+      - name: 检查是否已配置 Google Cloud 部署密钥
+        id: check_secrets
+        run: |
+          if [ -z "$GCP_HOST" ] || [ -z "$GCP_USER" ] || [ -z "$GCP_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "尚未配置 GitHub Secrets (GCP_HOST/GCP_USER/GCP_SSH_KEY)，本次仅执行 CI 测试，跳过自动部署。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: SSH 登录 Google Cloud 自动重新构建并滚动更新容器
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          echo "$GCP_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$GCP_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/id_ed25519 "$GCP_USER@$GCP_HOST" << 'EOF'
+            set -e
+            cd ~/auto-parts-rag
+            if [ ! -d .git ]; then
+              git init -b main
+              git remote add origin "https://github.com/${{ github.repository }}.git"
+            fi
+            git fetch origin main
+            git reset --hard origin/main
+            docker compose up -d --build
+            sleep 6
+            python3 eval_tests.py --live http://127.0.0.1
+          EOF

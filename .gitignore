@@ -1,0 +1,5 @@
+# 绝不将包含真实密钥的 .env 上传到 GitHub（第 4 关 CI/CD 安全铁律）
+.env
+__pycache__/
+*.pyc
+.venv/

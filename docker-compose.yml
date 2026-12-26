@@ -1,0 +1,42 @@
+services:
+  # 容器 1：企业级 PostgreSQL 16 + pgvector 向量数据库
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: autoparts-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autoparts123}
+      POSTGRES_DB: autoparts
+    volumes:
+      # 挂载持久化数据卷：即使容器重启或升级重建，向量数据与零件表永不丢失
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d autoparts"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # 容器 2：跨境汽配 Hybrid RAG + DeepSeek Agent Web 服务
+  web:
+    build: .
+    container_name: autoparts-web
+    restart: unless-stopped
+    depends_on:
+      db:
+        # 等数据库真正通过健康检查后再启动后端并自动增量灌入向量
+        condition: service_healthy
+    ports:
+      # 将宿主机公网 80 端口映射到容器 8000 端口（浏览器直接输入服务器 IP 即可访问）
+      - "80:8000"
+    env_file:
+      - .env
+    environment:
+      # 注意主机名直接写上面的服务名 db —— Docker 内部虚拟专网自动做 DNS 解析！
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-autoparts123}@db:5432/autoparts
+      # 云服务器在台湾节点，直连 Google 与 DeepSeek，强制清空本地代理变量防干扰
+      HTTPS_PROXY: ""
+      HTTP_PROXY: ""
+
+volumes:
+  pgdata:

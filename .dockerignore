@@ -1,0 +1,7 @@
+# 严禁将密钥文件与本地缓存打入 Docker 镜像层（企业容器安全铁律）
+.env
+.git
+__pycache__/
+*.pyc
+.venv/
+*.tar.gz
