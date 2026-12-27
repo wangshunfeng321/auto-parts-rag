@@ -49,11 +49,11 @@ jobs:
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
           mkdir -p ~/.ssh
-          echo "$GCP_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$GCP_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$GCP_HOST" >> ~/.ssh/known_hosts
 
-          ssh -i ~/.ssh/id_ed25519 "$GCP_USER@$GCP_HOST" << 'EOF'
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519 "$GCP_USER@$GCP_HOST" << 'EOF'
             set -e
             cd ~/auto-parts-rag
             if [ ! -d .git ]; then
@@ -63,6 +63,9 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             docker compose up -d --build
-            sleep 6
+            for i in $(seq 1 15); do
+              curl -sf http://127.0.0.1/api/status >/dev/null && break
+              sleep 2
+            done
             python3 eval_tests.py --live http://127.0.0.1
           EOF
