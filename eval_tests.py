@@ -6,6 +6,7 @@ import json
 import math
 import re
 import sys
+import urllib.error
 import urllib.request
 
 from step1_rag_kernel import KNOWLEDGE_DIR, cosine_similarity, split_markdown_by_heading
@@ -87,8 +88,12 @@ def run_live_e2e_eval(base_url: str):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            result = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"在线评测接口返回 HTTP {err.code}: {detail}") from err
         reply = result.get("reply", "")
         traces = result.get("traces", [])
         violations = check_guardrails(reply)

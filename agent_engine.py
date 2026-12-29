@@ -318,14 +318,28 @@ async def run_hybrid_agent(user_message: str, history: list[dict] | None = None)
             if step == 0 and model_name.startswith("deepseek"):
                 req_body["thinking"] = {"type": "disabled"}
 
-            resp = await client.post(
-                chat_url,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=req_body,
-            )
+            # 对外部大模型接口偶发的高峰期网络抖动/超时做最多 2 次自动重试（企业级防抖容错）
+            resp = None
+            last_exc = None
+            for attempt in range(2):
+                try:
+                    resp = await client.post(
+                        chat_url,
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=req_body,
+                    )
+                    if resp.status_code < 500:
+                        break
+                except httpx.TimeoutException as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        continue
+                    raise RuntimeError(f"大模型接口 ({model_name}) 响应超时，请稍后重试") from exc
+            if resp is None:
+                raise RuntimeError(f"大模型接口请求失败: {last_exc}")
             if resp.status_code != 200:
                 raise RuntimeError(f"大模型接口 ({model_name}) 返回 HTTP {resp.status_code}: {resp.text}")
 
