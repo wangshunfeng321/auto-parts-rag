@@ -305,19 +305,26 @@ async def run_hybrid_agent(user_message: str, history: list[dict] | None = None)
         client_kwargs["proxy"] = use_proxy
 
     async with httpx.AsyncClient(**client_kwargs) as client:
-        for _ in range(4):
+        for step in range(4):
+            req_body = {
+                "model": model_name,
+                "messages": messages,
+                "tools": AGENT_TOOLS,
+                # 关键防幻觉硬件锁：每一轮新提问的第 0 步强制 tool_choice="required"，
+                # 彻底杜绝多轮对话历史诱导大模型跳过查库凭空编造假 SKU！
+                "tool_choice": "required" if step == 0 else "auto",
+                "temperature": 0.2,
+            }
+            if step == 0 and model_name.startswith("deepseek"):
+                req_body["thinking"] = {"type": "disabled"}
+
             resp = await client.post(
                 chat_url,
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "model": model_name,
-                    "messages": messages,
-                    "tools": AGENT_TOOLS,
-                    "temperature": 0.2,
-                },
+                json=req_body,
             )
             if resp.status_code != 200:
                 raise RuntimeError(f"大模型接口 ({model_name}) 返回 HTTP {resp.status_code}: {resp.text}")
