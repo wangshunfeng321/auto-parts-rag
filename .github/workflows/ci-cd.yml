@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
 
       - name: 静态语法编译检查
-        run: python -m py_compile step1_rag_kernel.py db_init_and_ingest.py agent_engine.py app.py eval_tests.py
+        run: python -m py_compile step1_rag_kernel.py text_search_kernel.py db_init_and_ingest.py agent_engine.py app.py eval_tests.py
 
       - name: 运行 RAG 内核与防幻觉红线单元测试
         run: python eval_tests.py

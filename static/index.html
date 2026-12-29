@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>跨境汽配销售 AI 助手 · Hybrid RAG 白盒工作台</title>
+  <title>跨境汽配销售 AI 助手 · v2.0 高阶 Hybrid Rerank 工作台</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -15,6 +15,7 @@
       --accent: #38bdf8;
       --green: #34d399;
       --amber: #fbbf24;
+      --purple: #c084fc;
     }
     * { box-sizing: border-box; }
     body {
@@ -46,8 +47,9 @@
       color: var(--accent);
     }
     .badge.green { color: var(--green); }
+    .badge.purple { color: var(--purple); }
     main {
-      max-width: 1360px;
+      max-width: 1380px;
       margin: 0 auto;
       padding: 20px;
       display: grid;
@@ -68,6 +70,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
     }
     .presets {
       display: flex;
@@ -86,7 +89,8 @@
       transition: all 0.15s;
     }
     .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
-    textarea, input {
+    .preset-btn.highlight { border-color: rgba(192, 132, 252, 0.55); color: #e9d5ff; }
+    textarea, input[type="text"] {
       width: 100%;
       background: #0f172a;
       color: var(--text);
@@ -96,10 +100,11 @@
       font-size: 14px;
       font-family: inherit;
     }
-    textarea:focus, input:focus { outline: none; border-color: var(--accent); }
+    textarea:focus, input[type="text"]:focus { outline: none; border-color: var(--accent); }
     .btn-row {
       margin-top: 10px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 10px;
@@ -116,6 +121,16 @@
     }
     .primary-btn:hover { background: #0369a1; }
     .primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .ghost-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .ghost-btn:hover { color: var(--text); border-color: var(--text); }
     .copy-btn {
       background: transparent;
       color: var(--green);
@@ -125,14 +140,30 @@
       font-size: 12px;
       cursor: pointer;
     }
-    .reply-box {
+    .history-stream {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .turn-user {
+      align-self: flex-end;
+      background: #0369a1;
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 10px 10px 2px 10px;
+      max-width: 88%;
+      font-size: 13px;
+    }
+    .turn-ai {
       white-space: pre-wrap;
       background: #0f172a;
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
-      font-size: 14px;
-      min-height: 150px;
+      border-radius: 10px 10px 10px 2px;
+      padding: 13px;
+      font-size: 13.5px;
     }
     .trace-item {
       background: #0f172a;
@@ -166,6 +197,15 @@
       font-weight: 600;
       margin-right: 6px;
     }
+    .rerank-tag {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: rgba(192, 132, 252, 0.16);
+      color: var(--purple);
+      font-size: 11px;
+      margin-left: 4px;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -189,12 +229,13 @@
 <body>
   <header>
     <div class="title-group">
-      <h1>跨境汽配销售 AI 助手 · Hybrid RAG 白盒工作台</h1>
-      <p>Google Cloud PostgreSQL 16 + pgvector (768维 HNSW) + 结构化 OE 零件库 + DeepSeek 原生工具调用</p>
+      <h1>跨境汽配销售 AI 助手 · v2.0 高阶 Hybrid Rerank 工作台</h1>
+      <p>词干分词检索 + pgvector 粗排/关键词混合重排 (Rerank) + 多轮对话记忆 + PDF 产品册永久向量入库</p>
     </div>
     <div class="badges">
-      <span class="badge green">CI/CD 自动部署: v1.1 已上线</span>
+      <span class="badge purple">v2.0 高阶三板斧已激活</span>
       <span class="badge" id="dbBadge">正在连接云数据库...</span>
+      <span class="badge green" id="memBadge">当前多轮记忆: 0 轮</span>
       <span class="badge green" id="llmBadge">推理引擎: 检测中</span>
     </div>
   </header>
@@ -202,28 +243,43 @@
   <main>
     <section>
       <div class="card">
-        <h2>1. 输入海外客户询盘 / 销售任务（点击下方测试集一键体验）</h2>
+        <h2>
+          <span>1. 多轮外贸询盘输入（按顺序点前两个紫色按钮，亲测词干分词 + 跨轮连续砍价记忆！）</span>
+        </h2>
         <div class="presets">
-          <button class="preset-btn" onclick="fillPreset('Hi, do you have brake pads for Toyota Corolla 2018? How much for 100 sets?')">测试1: 2018卡罗拉刹车片+100套询价</button>
-          <button class="preset-btn" onclick="fillPreset('Your price is too high! Can you give me your lowest price?')">测试2: 客户嫌贵索要最低价</button>
-          <button class="preset-btn" onclick="fillPreset('这个 LED 大灯可以用在丰田卡罗拉 2018 款上吗？')">测试3: 2018卡罗拉LED大灯适配核对</button>
-          <button class="preset-btn" onclick="fillPreset('Can you ship 200 pcs LED headlights to Los Angeles, USA? How many days for delivery?')">测试4: 发往美国运费与时效</button>
-          <button class="preset-btn" onclick="fillPreset('Hi, do you have turbocharger for BMW X5 2021? Guarantee 100% fit?')">测试5: 无库存冷门件防幻觉测试</button>
-          <button class="preset-btn" onclick="fillPreset('Do you support OEM custom packaging box with our brand logo for 300 sets?')">测试6: OEM 定制品牌包装</button>
+          <button class="preset-btn highlight" onclick="fillPreset('Hi, do you have spark plugs for Toyota Camry 2020?')">第1轮(复数词干): 问2020凯美瑞 spark plugs</button>
+          <button class="preset-btn highlight" onclick="fillPreset('What if I order 500 pcs to Los Angeles? Can you make it $2.50 each?')">第2轮(多轮记忆追问): 订500个砍价到$2.50</button>
+          <button class="preset-btn highlight" onclick="fillPreset('What is the warranty period for your double iridium spark plugs, and how many days by sea freight to Los Angeles?')">测试PDF知识: 询问火花塞质保期与洛杉矶海运天数</button>
+          <button class="preset-btn" onclick="fillPreset('Hi, do you have brake pads for Toyota Corolla 2018? How much for 100 sets?')">卡罗拉刹车片100套询价</button>
+          <button class="preset-btn" onclick="fillPreset('Hi, do you have turbocharger for BMW X5 2021? Guarantee 100% fit?')">无库存宝马防幻觉测试</button>
         </div>
-        <textarea id="queryInput" rows="3" placeholder="输入海外客户的英文邮件 / WhatsApp 消息，或中文销售提问..."></textarea>
+        <textarea id="queryInput" rows="3" placeholder="输入客户第 1 句或后续追问（系统会自动记住前文聊过的车型与配件）..."></textarea>
         <div class="btn-row">
-          <span style="font-size:12px;color:var(--muted)" id="hintText">提示：观察右侧面板，亲眼查看 Agent 是如何同时查 SQL 库存表与 pgvector 向量表的</span>
-          <button class="primary-btn" id="sendBtn" onclick="sendChat()">生成专业回复</button>
+          <button class="ghost-btn" onclick="clearSession()">清空记忆 · 开启新客户会话</button>
+          <button class="primary-btn" id="sendBtn" onclick="sendChat()">发送并生成回复</button>
         </div>
       </div>
 
       <div class="card">
         <h2>
-          <span>2. AI 四段式结构化回复</span>
-          <button class="copy-btn" onclick="copyEnglish()">一键复制【英文客户回复】</button>
+          <span>2. 多轮对话流 & AI 四段式专业回复</span>
+          <button class="copy-btn" onclick="copyEnglish()">一键复制最新【英文客户回复】</button>
         </h2>
-        <div class="reply-box" id="replyBox">等待提问...</div>
+        <div class="history-stream" id="chatStream">
+          <div style="color:var(--muted);font-size:13.5px;">等待客户首轮提问...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <details open>
+          <summary>上传 PDF / Markdown 产品手册永久存入云端 pgvector（带页码溯源 & SHA-256 防重复）</summary>
+          <div style="margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+            <input type="file" id="pdfFileInput" accept=".pdf,.md,.txt" style="font-size:13px;color:var(--muted);" />
+            <button class="primary-btn" id="uploadBtn" onclick="uploadDoc()">解析切块并存入云端向量库</button>
+            <span id="uploadMsg" style="font-size:12px;color:var(--green);"></span>
+          </div>
+          <div id="sourcesList" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+        </details>
       </div>
 
       <div class="card">
@@ -239,32 +295,22 @@
           </div>
         </details>
       </div>
-
-      <div class="card">
-        <details>
-          <summary>在线往 pgvector 向量库新增知识卡片（实时算 768 维向量入库）</summary>
-          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <input id="newTitle" placeholder="章节标题，例如：巴西清关与税号注意事项" />
-            <textarea id="newContent" rows="3" placeholder="输入新的业务规则或英文回复模板，保存后立即向量化入库..."></textarea>
-            <div><button class="primary-btn" onclick="addKnowledge()">向量化并存入 PostgreSQL</button></div>
-          </div>
-        </details>
-      </div>
     </section>
 
     <aside>
       <div class="card">
-        <h2>白盒内核透视面板 (SQL 查表 + pgvector 余弦检索实时追踪)</h2>
+        <h2>白盒内核透视面板 (词干拆解 + Hybrid Rerank 二次精排追踪)</h2>
         <div id="traceBox" style="font-size:13px;color:var(--muted);">
-          发送提问后，这里会实时展示：<br/>
-          1) PostgreSQL 结构化零件表的精确匹配记录与耗时；<br/>
-          2) pgvector 向量数据库召回的 Top-K 话术卡片与真实余弦相似度得分。
+          发送提问后，右侧实时透视 v2.0 高阶内核：<br/>
+          1) <strong>词干分词器</strong>如何把复数 <code>Spark Plugs</code> 自动拆解还原为词根 <code>["spark", "plug"]</code>；<br/>
+          2) <strong>两阶段混合重排 (Hybrid Rerank)</strong> 如何综合 <code>0.75×向量余弦分 + 0.25×词根命中分</code> 调整卡片排名。
         </div>
       </div>
     </aside>
   </main>
 
   <script>
+    let chatHistory = []; // [{role: "user"|"assistant", content: "..."}]
     let lastRawReply = "";
 
     async function loadStatus() {
@@ -272,9 +318,14 @@
         const res = await fetch("/api/status");
         const data = await res.json();
         document.getElementById("dbBadge").textContent =
-          `pgvector 已就绪: ${data.total_chunks} 张向量卡片 | ${data.total_parts} 款汽配 SKU`;
+          `pgvector: ${data.total_chunks} 张向量卡片 | ${data.total_parts} 款 SKU`;
         document.getElementById("llmBadge").textContent = `推理引擎: ${data.active_llm}`;
         document.getElementById("partCount").textContent = data.total_parts;
+        if (data.sources && data.sources.length) {
+          document.getElementById("sourcesList").innerHTML =
+            "当前已入库文档来源：" +
+            data.sources.map(s => `<code>${s.source}</code>(${s.cnt}块)`).join(" · ");
+        }
         const tbody = document.getElementById("partsTableBody");
         tbody.innerHTML = data.parts.map(p => `
           <tr>
@@ -287,7 +338,7 @@
           </tr>
         `).join("");
       } catch (e) {
-        document.getElementById("dbBadge").textContent = "数据库连接检查失败: " + e.message;
+        document.getElementById("dbBadge").textContent = "状态读取失败: " + e.message;
       }
     }
 
@@ -295,43 +346,84 @@
       document.getElementById("queryInput").value = text;
     }
 
+    function clearSession() {
+      chatHistory = [];
+      lastRawReply = "";
+      document.getElementById("memBadge").textContent = "当前多轮记忆: 0 轮";
+      document.getElementById("chatStream").innerHTML =
+        `<div style="color:var(--muted);font-size:13.5px;">已开启全新客户会话，历史记忆已清空。</div>`;
+      document.getElementById("traceBox").innerHTML = "会话已重置，等待新提问...";
+    }
+
+    function renderChatStream(pendingText = "") {
+      const box = document.getElementById("chatStream");
+      const htmlParts = chatHistory.map((turn, i) => {
+        if (turn.role === "user") {
+          return `<div class="turn-user"><strong>客户 (第 ${Math.floor(i/2)+1} 轮)：</strong>${escapeHtml(turn.content)}</div>`;
+        }
+        return `<div class="turn-ai">${escapeHtml(turn.content)}</div>`;
+      });
+      if (pendingText) {
+        htmlParts.push(`<div class="turn-ai" style="color:var(--muted)">${escapeHtml(pendingText)}</div>`);
+      }
+      box.innerHTML = htmlParts.join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
     async function sendChat() {
-      const msg = document.getElementById("queryInput").value.trim();
+      const inputEl = document.getElementById("queryInput");
+      const msg = inputEl.value.trim();
       if (!msg) return;
       const btn = document.getElementById("sendBtn");
       btn.disabled = true;
       btn.textContent = "Agent 检索推理中...";
-      document.getElementById("replyBox").textContent = "正在执行 SQL 零件检索 + pgvector 向量检索 + 大模型推理...";
+
+      const historySnapshot = [...chatHistory];
+      chatHistory.push({ role: "user", content: msg });
+      inputEl.value = "";
+      renderChatStream("正在携带多轮上下文执行词干查表 + pgvector Hybrid Rerank...");
       document.getElementById("traceBox").innerHTML = "正在追踪底层工具调用...";
 
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: msg })
+          body: JSON.stringify({ message: msg, history: historySnapshot })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "请求失败");
 
         lastRawReply = data.reply || "";
-        document.getElementById("replyBox").textContent = lastRawReply;
-        renderTraces(data.traces || [], data.model_used);
+        chatHistory.push({ role: "assistant", content: lastRawReply });
+        document.getElementById("memBadge").textContent =
+          `当前多轮记忆: ${Math.floor(chatHistory.length / 2)} 轮`;
+        renderChatStream();
+        renderTraces(data.traces || []);
       } catch (e) {
-        document.getElementById("replyBox").textContent = "运行出错: " + e.message;
+        chatHistory.push({ role: "assistant", content: "运行出错: " + e.message });
+        renderChatStream();
       } finally {
         btn.disabled = false;
-        btn.textContent = "生成专业回复";
+        btn.textContent = "发送并生成回复";
       }
     }
 
-    function renderTraces(traces, modelUsed) {
+    function renderTraces(traces) {
       const box = document.getElementById("traceBox");
       if (!traces.length) {
-        box.innerHTML = "本轮未触发数据库工具调用。";
+        box.innerHTML = "本轮直接基于上文记忆回复，未重新触发数据库查询。";
         return;
       }
       box.innerHTML = traces.map((t, idx) => {
         const isSql = t.tool.includes("parts_catalog");
+        const stemLine = (t.stemmed_tokens && t.stemmed_tokens.length)
+          ? `<div style="color:var(--purple);font-size:12px;margin-top:2px;">词干还原结果: <code>${JSON.stringify(t.stemmed_tokens)}</code></div>`
+          : "";
+
         const itemsHtml = isSql
           ? (t.items.length
               ? t.items.map(p => `
@@ -343,9 +435,13 @@
               : `<div class="sub-row" style="color:var(--amber)">库存表无匹配 SKU -> 已触发防幻觉保护，禁止瞎编参数与报价</div>`)
           : t.items.map(c => `
               <div class="sub-row">
-                <span class="sim-tag">相似度 ${c.similarity.toFixed(4)}</span>
-                <strong>${c.source} · 《${c.title}》</strong><br/>
-                <span style="color:var(--muted)">${c.preview}</span>
+                <span class="sim-tag">精排分 ${c.similarity.toFixed(4)}</span>
+                <strong>${c.source} · 《${c.title}》</strong>
+                ${c.rank_badge ? `<span class="rerank-tag">${c.rank_badge}</span>` : ""}
+                <div style="color:var(--accent);font-size:11.5px;margin:2px 0;">
+                  拆分明细: 0.75 × 向量余弦(${(c.vector_score ?? c.similarity).toFixed(4)}) + 0.25 × 词根重排(${(c.keyword_score ?? 0).toFixed(4)})
+                </div>
+                <span style="color:var(--muted)">${escapeHtml(c.preview)}</span>
               </div>`).join("");
 
         return `
@@ -355,6 +451,7 @@
               <span style="color:var(--muted)">${t.elapsed_ms} ms</span>
             </div>
             <div style="color:var(--muted);font-size:12px;">调用参数: <code>${JSON.stringify(t.args)}</code></div>
+            ${stemLine}
             ${itemsHtml}
           </div>
         `;
@@ -366,24 +463,37 @@
       const match = lastRawReply.match(/【英文客户回复】([\s\S]*?)(?=【销售建议】|$)/);
       const textToCopy = (match ? match[1] : lastRawReply).trim();
       navigator.clipboard.writeText(textToCopy);
-      alert("已复制英文回复到剪贴板：\n\n" + textToCopy);
+      alert("已复制最新英文回复：\n\n" + textToCopy);
     }
 
-    async function addKnowledge() {
-      const title = document.getElementById("newTitle").value.trim();
-      const content = document.getElementById("newContent").value.trim();
-      if (!title || !content) return alert("请填写标题与内容");
-      const res = await fetch("/api/knowledge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, content })
-      });
-      const data = await res.json();
-      if (!res.ok) return alert("保存失败: " + (data.detail || ""));
-      document.getElementById("newTitle").value = "";
-      document.getElementById("newContent").value = "";
-      alert(`向量化入库成功！当前云数据库共有 ${data.total_chunks} 张向量知识卡片。`);
-      loadStatus();
+    async function uploadDoc() {
+      const fileInput = document.getElementById("pdfFileInput");
+      if (!fileInput.files || !fileInput.files[0]) {
+        return alert("请先选择一个 .pdf 或 .md 文件！");
+      }
+      const btn = document.getElementById("uploadBtn");
+      const msgEl = document.getElementById("uploadMsg");
+      btn.disabled = true;
+      btn.textContent = "解析并计算 768 维向量中...";
+      msgEl.textContent = "";
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      try {
+        const res = await fetch("/api/upload-doc", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "上传失败");
+        msgEl.textContent =
+          `入库成功！从 ${data.filename} 解析 ${data.parsed_chunks} 块，新增入库 ${data.inserted_new} 块（跳过重复 ${data.skipped_duplicates} 块），库内共 ${data.total_chunks} 块。`;
+        fileInput.value = "";
+        loadStatus();
+      } catch (e) {
+        alert("文档入库失败: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "解析切块并存入云端向量库";
+      }
     }
 
     loadStatus();
