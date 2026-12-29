@@ -1,0 +1,24 @@
+# 【生产级反向代理网关配置 (Caddy 2)】
+# 核心作用：
+# 1. 自动向 Let's Encrypt 申请并每 90 天自动续期免费权威 HTTPS (TLS) 加密证书；
+# 2. 启用 Gzip 响应压缩与 HTTP/2、HTTP/3 加速，注入标准 Web 安全响应头；
+# 3. 将公网请求安全转发给 Docker 内网中的 Python 容器 (web:8000)，隐藏后端真实端口。
+
+# 免买域名自动解析到 35.229.201.118 的两个独立公共域名（双域名互备，防单一域名触发证书限流）
+35-229-201-118.nip.io, 35-229-201-118.sslip.io {
+    encode gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    reverse_proxy web:8000
+}
+
+# 兜底兼容层：保留本机 CI/CD 健康检查 (http://127.0.0.1) 与原裸 IP 访问不中断
+http:// {
+    encode gzip
+    reverse_proxy web:8000
+}

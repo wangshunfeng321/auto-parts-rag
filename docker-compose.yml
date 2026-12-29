@@ -1,5 +1,41 @@
 services:
-  # 容器 1：企业级 PostgreSQL 16 + pgvector 向量数据库
+  # ==================== 第 1 层：公网网关层 (Reverse Proxy & Auto HTTPS) ====================
+  gateway:
+    image: caddy:2-alpine
+    container_name: autoparts-gateway
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      # 全系统唯一对公网开放的大门：80 (HTTP / 证书校验与自动跳转) + 443 (HTTPS 加密访问)
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 持久化保存申请下来的 SSL 证书，避免每次重启重复向证书机构申请触发限流
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # ==================== 第 2 层：AI 应用层 (仅在 Docker 内网可见) ====================
+  web:
+    build: .
+    container_name: autoparts-web
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # 注意：已移除 ports 映射！Python 服务彻底隐藏在容器内网，只能由 gateway 通过 web:8000 转发访问
+    expose:
+      - "8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-autoparts123}@db:5432/autoparts
+      HTTPS_PROXY: ""
+      HTTP_PROXY: ""
+
+  # ==================== 第 3 层：向量与业务数据层 (仅在 Docker 内网可见) ====================
   db:
     image: pgvector/pgvector:pg16
     container_name: autoparts-pgvector
@@ -9,7 +45,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autoparts123}
       POSTGRES_DB: autoparts
     volumes:
-      # 挂载持久化数据卷：即使容器重启或升级重建，向量数据与零件表永不丢失
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d autoparts"]
@@ -17,26 +52,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # 容器 2：跨境汽配 Hybrid RAG + DeepSeek Agent Web 服务
-  web:
-    build: .
-    container_name: autoparts-web
-    restart: unless-stopped
-    depends_on:
-      db:
-        # 等数据库真正通过健康检查后再启动后端并自动增量灌入向量
-        condition: service_healthy
-    ports:
-      # 将宿主机公网 80 端口映射到容器 8000 端口（浏览器直接输入服务器 IP 即可访问）
-      - "80:8000"
-    env_file:
-      - .env
-    environment:
-      # 注意主机名直接写上面的服务名 db —— Docker 内部虚拟专网自动做 DNS 解析！
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-autoparts123}@db:5432/autoparts
-      # 云服务器在台湾节点，直连 Google 与 DeepSeek，强制清空本地代理变量防干扰
-      HTTPS_PROXY: ""
-      HTTP_PROXY: ""
-
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:
