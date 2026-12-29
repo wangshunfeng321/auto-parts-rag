@@ -318,46 +318,66 @@ async def run_hybrid_agent(user_message: str, history: list[dict] | None = None)
             if step == 0 and model_name.startswith("deepseek"):
                 req_body["thinking"] = {"type": "disabled"}
 
-            # 对外部大模型接口偶发的高峰期网络抖动/超时做最多 2 次自动重试（企业级防抖容错）
-            resp = None
-            last_exc = None
-            for attempt in range(2):
+            # 企业级双模型高可用容灾：处理 DeepSeek 高峰期 HTTP 200 Keep-Alive 空包 (choices=None) 或超时，
+            # 自动重试并在必要时无缝降级至备用引擎 Gemini Flash
+            choice_msg = None
+            last_err_detail = ""
+            for attempt in range(3):
+                active_url = chat_url
+                active_key = api_key
+                active_model = model_name
+                active_req = dict(req_body)
+
+                # 若前两次主模型均抖动失败且备有 Gemini Key，第 3 次自动无缝灾备切换至 Gemini Flash
+                if attempt == 2 and model_name.startswith("deepseek") and gemini_key and "粘贴" not in gemini_key:
+                    active_url = GEMINI_OPENAI_CHAT_URL
+                    active_key = gemini_key
+                    active_model = "gemini-2.5-flash"
+                    active_req.pop("thinking", None)
+                    active_req["model"] = active_model
+
                 try:
                     resp = await client.post(
-                        chat_url,
+                        active_url,
                         headers={
-                            "Authorization": f"Bearer {api_key}",
+                            "Authorization": f"Bearer {active_key}",
                             "Content-Type": "application/json",
                         },
-                        json=req_body,
+                        json=active_req,
                     )
-                    if resp.status_code < 500:
-                        break
-                except httpx.TimeoutException as exc:
-                    last_exc = exc
-                    if attempt == 0:
+                    if resp.status_code != 200:
+                        last_err_detail = f"{active_model} HTTP {resp.status_code}: {resp.text[:300]}"
                         continue
-                    raise RuntimeError(f"大模型接口 ({model_name}) 响应超时，请稍后重试") from exc
-            if resp is None:
-                raise RuntimeError(f"大模型接口请求失败: {last_exc}")
-            if resp.status_code != 200:
-                raise RuntimeError(f"大模型接口 ({model_name}) 返回 HTTP {resp.status_code}: {resp.text}")
 
-            choice_msg = resp.json()["choices"][0]["message"]
+                    raw_text = resp.text.strip()
+                    body_json = json.loads(raw_text) if raw_text else None
+                    choices = body_json.get("choices") if isinstance(body_json, dict) else None
+                    if choices and isinstance(choices, list) and choices[0].get("message"):
+                        choice_msg = choices[0]["message"]
+                        model_name = active_model
+                        break
+                    last_err_detail = f"{active_model} 返回空 choices (高峰期 Keep-Alive 断流): {raw_text[:200]}"
+                except Exception as exc:
+                    last_err_detail = f"{active_model} 请求异常: {exc}"
+
+            if choice_msg is None:
+                raise RuntimeError(f"大模型主备引擎均未返回有效结果: {last_err_detail}")
+
             messages.append(choice_msg)
             tool_calls = choice_msg.get("tool_calls")
 
             if not tool_calls:
                 return {
-                    "reply": choice_msg.get("content", ""),
+                    "reply": choice_msg.get("content") or "",
                     "model_used": model_name,
                     "memory_turns": len(safe_history) // 2,
                     "traces": traces,
                 }
 
             for tc in tool_calls:
-                fn_name = tc["function"]["name"]
-                fn_args = json.loads(tc["function"].get("arguments") or "{}")
+                fn_obj = tc.get("function") or {}
+                fn_name = fn_obj.get("name") or ""
+                fn_args = json.loads(fn_obj.get("arguments") or "{}") or {}
                 result_json, trace_info = execute_tool(fn_name, fn_args)
                 traces.append(trace_info)
                 messages.append(
